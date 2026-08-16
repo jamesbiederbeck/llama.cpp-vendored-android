@@ -1,0 +1,87 @@
+name: Release AAR + APK
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - 'version.json'
+  workflow_dispatch: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  NDK_VERSION: 29.0.13113456
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Clone
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+
+      - name: Read version.json
+        id: version
+        run: |
+          echo "version=$(jq -r .version version.json)" >> "$GITHUB_OUTPUT"
+          echo "upstream_ref=$(jq -r .upstream_ref version.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Check tag doesn't already exist
+        run: |
+          TAG="${{ steps.version.outputs.version }}"
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+            echo "Tag $TAG already exists. Bump the \"version\" field in version.json." >&2
+            exit 1
+          fi
+
+      - name: Install Java
+        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5
+        with:
+          distribution: zulu
+          java-version: 17
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4.0.1
+        with:
+          log-accepted-android-sdk-licenses: false
+
+      - name: Install pinned NDK
+        run: sdkmanager --install "ndk;${{ env.NDK_VERSION }}"
+
+      - name: Prepare upstream + overlay
+        run: ./scripts/prepare.sh build/upstream
+
+      - name: Build AAR + APK (arm64-v8a)
+        run: |
+          cd build/upstream/examples/llama.android
+          chmod +x ./gradlew
+          ./gradlew :lib:assembleRelease :app:assembleRelease --no-daemon
+
+      - name: Collect artifacts
+        id: artifacts
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          AAR_SRC="build/upstream/examples/llama.android/lib/build/outputs/aar/lib-release.aar"
+          APK_SRC="build/upstream/examples/llama.android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          AAR_DEST="llama-${VERSION}-android-aarch64.aar"
+          APK_DEST="llama-${VERSION}-android-aarch64.apk"
+          cp "$AAR_SRC" "$AAR_DEST"
+          cp "$APK_SRC" "$APK_DEST"
+          echo "aar=$AAR_DEST" >> "$GITHUB_OUTPUT"
+          echo "apk=$APK_DEST" >> "$GITHUB_OUTPUT"
+
+      - name: Tag and create release
+        run: |
+          TAG="${{ steps.version.outputs.version }}"
+          git tag "$TAG"
+          git push origin "$TAG"
+          gh release create "$TAG" "${{ steps.artifacts.outputs.aar }}" "${{ steps.artifacts.outputs.apk }}" \
+            --title "$TAG" \
+            --notes "llama.cpp ${{ steps.version.outputs.upstream_ref }} — Android AAR + demo APK (arm64-v8a)"
+        env:
+          GH_TOKEN: ${{ github.token }}
