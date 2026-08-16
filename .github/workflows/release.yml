@@ -1,9 +1,9 @@
-name: Release AAR + APK
+name: Release AAR + APK + devkit
 
 on:
   push:
     branches:
-      - master
+      - main
     paths:
       - 'version.json'
   workflow_dispatch: {}
