@@ -1,6 +1,7 @@
 # llama.cpp-vendored-android
 
-Builds an Android AAR (and demo APK), arm64-v8a / aarch64 only, from
+Builds an Android AAR (and demo APK), plus a plain headers+libs devkit
+tarball, arm64-v8a / aarch64 only, from
 [llama.cpp](https://github.com/ggml-org/llama.cpp), pinned to the upstream
 ref recorded in [`version.json`](version.json).
 
@@ -23,13 +24,33 @@ The AAR lands at
 the (unsigned) demo APK at
 `build/upstream/examples/llama.android/app/build/outputs/apk/release/app-release-unsigned.apk`.
 
+## The devkit tarball
+
+The AAR bundles compiled `.so`s plus a Kotlin API (`com.arm.aichat.InferenceEngine`
+etc.) — it does not include llama.cpp's C/C++ headers. Consumers that talk to
+llama.cpp's C API directly (bypassing the AAR's Kotlin wrapper) need those
+headers instead, so CI also builds `llama-<version>-android-aarch64-devkit.tar.gz`:
+a plain `cmake --install` of llama.cpp itself (no Gradle/AGP, no `android/`
+overlay involved) containing
+
+```
+llama.cpp/
+├── include/       (llama.h, ggml.h, ...)
+└── lib/
+    ├── libllama.so
+    ├── libggml.so
+    ├── libggml-base.so
+    └── libggml-cpu.so
+```
+
 ## Releasing
 
 Bump `version` (and `upstream_ref` if pulling in a newer llama.cpp — upstream
 tags releases as `bNNNN` build numbers, not semver) in `version.json` and
-push to `master`. `.github/workflows/release.yml` builds the AAR and APK,
-tags the repo with the `version` field, and publishes a GitHub release with
-both attached. It can also be run manually via `workflow_dispatch`.
+push to `master`. `.github/workflows/release.yml` builds the AAR, APK, and
+devkit tarball, tags the repo with the `version` field, and publishes a
+GitHub release with all three attached. It can also be run manually via
+`workflow_dispatch`.
 
 ## Layout
 
@@ -38,4 +59,5 @@ both attached. It can also be run manually via `workflow_dispatch`.
   into the upstream checkout at build time.
 - `scripts/prepare.sh` — checks out upstream and performs the overlay; used
   by both local builds and CI.
-- `.github/workflows/release.yml` — builds and publishes the AAR + APK.
+- `.github/workflows/release.yml` — builds and publishes the AAR, APK, and
+  devkit tarball.

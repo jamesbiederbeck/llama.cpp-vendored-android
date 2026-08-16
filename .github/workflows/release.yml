@@ -62,6 +62,30 @@ jobs:
           chmod +x ./gradlew
           ./gradlew :lib:assembleRelease :app:assembleRelease --no-daemon
 
+      # Headers + shared libs only, no Gradle/AGP — for consumers (e.g.
+      # sharerouter's JNI shim) that link against llama.cpp's C API
+      # directly instead of the AAR's Kotlin wrapper, which doesn't ship
+      # the C/C++ headers needed to compile against it. Reuses the same
+      # build/upstream checkout `prepare.sh` already cloned above; the
+      # android/ overlay it applied only touches examples/llama.android,
+      # so the root CMakeLists.txt here is untouched upstream.
+      - name: Build devkit (headers + libs, arm64-v8a)
+        run: |
+          NDK_HOME="$ANDROID_HOME/ndk/${{ env.NDK_VERSION }}"
+          cmake -B build/devkit -S build/upstream \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DBUILD_SHARED_LIBS=ON \
+            -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_TOOLS=OFF \
+            -DLLAMA_BUILD_SERVER=OFF \
+            -DLLAMA_CURL=OFF \
+            -DGGML_OPENMP=OFF
+          cmake --build build/devkit --parallel
+          cmake --install build/devkit --prefix build/devkit-pkg/llama.cpp
+
       - name: Collect artifacts
         id: artifacts
         run: |
@@ -70,18 +94,24 @@ jobs:
           APK_SRC="build/upstream/examples/llama.android/app/build/outputs/apk/release/app-release-unsigned.apk"
           AAR_DEST="llama-${VERSION}-android-aarch64.aar"
           APK_DEST="llama-${VERSION}-android-aarch64.apk"
+          DEVKIT_DEST="llama-${VERSION}-android-aarch64-devkit.tar.gz"
           cp "$AAR_SRC" "$AAR_DEST"
           cp "$APK_SRC" "$APK_DEST"
+          tar czf "$DEVKIT_DEST" -C build/devkit-pkg llama.cpp
           echo "aar=$AAR_DEST" >> "$GITHUB_OUTPUT"
           echo "apk=$APK_DEST" >> "$GITHUB_OUTPUT"
+          echo "devkit=$DEVKIT_DEST" >> "$GITHUB_OUTPUT"
 
       - name: Tag and create release
         run: |
           TAG="${{ steps.version.outputs.version }}"
           git tag "$TAG"
           git push origin "$TAG"
-          gh release create "$TAG" "${{ steps.artifacts.outputs.aar }}" "${{ steps.artifacts.outputs.apk }}" \
+          gh release create "$TAG" \
+            "${{ steps.artifacts.outputs.aar }}" \
+            "${{ steps.artifacts.outputs.apk }}" \
+            "${{ steps.artifacts.outputs.devkit }}" \
             --title "$TAG" \
-            --notes "llama.cpp ${{ steps.version.outputs.upstream_ref }} — Android AAR + demo APK (arm64-v8a)"
+            --notes "llama.cpp ${{ steps.version.outputs.upstream_ref }} — Android AAR + demo APK + devkit (headers+libs) (arm64-v8a)"
         env:
           GH_TOKEN: ${{ github.token }}
